@@ -55,7 +55,12 @@ def main():
     print(f"[*] Target: {args.url}")
 
     # Launching the scraper
-    if not asyncio.run(scraper.main(args)):
+    try:
+        success = asyncio.run(scraper.main(args))
+    except KeyboardInterrupt:
+        sys.exit("[-] Stopped with Ctrl+C")
+
+    if not success:
         sys.exit("[-] Argos scan finished with errors")
     print("[+] Argos scan completed successfully!")
 

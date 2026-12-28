@@ -1,12 +1,10 @@
-from bs4 import BeautifulSoup
 import stem.process
 from stem.control import Controller
 from stem.control import Signal
-import aioipapi
 from babel import Locale, UnknownLocaleError
 import httpx
 from camoufox.async_api import AsyncCamoufox as camoufox
-from tools import output_path
+from tools import output_path, parse_html, strip_control_chars
 import os
 import random
 import asyncio
@@ -17,12 +15,14 @@ BLOCKED_STATUS = (403, 429, 503)
 CHALLENGE_SELECTOR = "#challenge-running, #cf-challenge-running, .cf-browser-verification, form#captcha-form"
 CAPTCHA_WIDGET_SELECTOR = 'iframe[src*="hcaptcha.com"], iframe[src*="recaptcha"]'
 
+_tor_controller = None #control connection reused for every IP rotation
+
 def tor_proxy():
     """Creating a Tor proxy so anti-bot programms don't spot your ip as sus"""
     config = {
         "SocksPort": "9050", #port for the proxy
         "ControlPort": "9051",  #port for the control of the proxy
-        "CookieAuthentication": "0"
+        "CookieAuthentication": "1" #otherwise any local program could control Tor
     }
     try:
         
@@ -34,27 +34,19 @@ def tor_proxy():
 
 async def localizer(proxy_url):
     """Getting some informations so the navigation context of navigation makes sense with the location of the IP"""
-    proxy = proxy_url
     infos = {'locale': 'en_US', 'timezone': 'UTC'}
-    ip = None
     country_code = None
-    
-    async with httpx.AsyncClient(proxy = proxy, timeout=10) as client:
-        try :
-            response = await client.get('https://api.ipify.org') #Getting the IP
-            ip = response.text.strip()
-        except Exception as e:
-            print(f"\n[-] Error during the process of trying to get Tor's ip: {e}")
 
-    if ip:
+    async with httpx.AsyncClient(proxy = proxy_url, timeout=10) as client:
         try:
-            ip_location = await aioipapi.location(ip) #Getting the location
-            country_code = ip_location.get('countryCode')
-            infos['country'] = ip_location.get('country')
-            infos['city'] = ip_location.get('city')
-        except Exception as e:
+            #asked through the proxy, ip-api describes the exit IP (the free plan is HTTP only)
+            response = await client.get('http://ip-api.com/json/')
+            location = response.json()
+            country_code = location.get('countryCode')
+            infos['country'] = location.get('country')
+            infos['city'] = location.get('city')
+        except (httpx.HTTPError, ValueError, AttributeError) as e:
             print(f"\n[-] Error getting IP location: {e}")
-
 
     if country_code:
         try:
@@ -97,7 +89,7 @@ async def camoufox_bypassing(url, infos, proxy_url):
     if storage_arg:
         context_options['storage_state'] = storage_arg
         
-    async with camoufox(headless = True) as browser:    
+    async with camoufox(headless = True, block_webrtc = True) as browser:    
         context = await browser.new_context(**context_options)
         page = await context.new_page()
         soup = None
@@ -108,7 +100,7 @@ async def camoufox_bypassing(url, infos, proxy_url):
                 #The following code is just used to open the browser so the user solves the the captcha, then the browser is re-opened in invisible mode 
                 await browser.close()
                 
-                async with camoufox(headless = False) as browser:
+                async with camoufox(headless = False, block_webrtc = True) as browser:
                     context = await browser.new_context(**context_options) #re-creating the context
                     
                     page = await context.new_page()
@@ -121,8 +113,8 @@ async def camoufox_bypassing(url, infos, proxy_url):
                     html_content = await page.content()
                     title = await page.title()
                     
-                    print(f"\n[+] Page title: {title}")
-                    soup = BeautifulSoup(html_content, 'html.parser')
+                    print(f"\n[+] Page title: {strip_control_chars(title)}")
+                    soup = parse_html(html_content)
                     
                     await context.storage_state(path=storage_file) #saving the data
                     
@@ -130,8 +122,8 @@ async def camoufox_bypassing(url, infos, proxy_url):
                 html_content = await page.content()
                 title = await page.title()
             
-                print(f"\n[+] Page title: {title}")
-                soup = BeautifulSoup(html_content, 'html.parser')
+                print(f"\n[+] Page title: {strip_control_chars(title)}")
+                soup = parse_html(html_content)
         
         except Exception as e:
             print(f"\n[-] Error during getting the HTML content: {e}")
@@ -146,11 +138,15 @@ async def camoufox_bypassing(url, infos, proxy_url):
     
 async def change_ip():
     """Requests a new Tor circuit to rotate the exit IP"""
+    global _tor_controller
     try:
-        with Controller.from_port(port=9051) as controller:
-            controller.authenticate() 
-            controller.signal(Signal.NEWNYM) 
-            print("\n[+] IP switched successfully (New Tor Circuit)")
+        #The connection stays open on purpose: Tor was launched with take_ownership,
+        #so it shuts down as soon as the controller that authenticated disconnects
+        if _tor_controller is None or not _tor_controller.is_alive():
+            _tor_controller = Controller.from_port(port=9051)
+            _tor_controller.authenticate()
+        _tor_controller.signal(Signal.NEWNYM)
+        print("\n[+] IP switched successfully (New Tor Circuit)")
     except Exception as e:
         print(f"\n[-] Error, couldn't change the IP: {e}")
 

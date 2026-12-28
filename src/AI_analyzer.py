@@ -9,7 +9,7 @@ MAX_TOKENS = 16000 #Claude counts its thinking in this limit too
 AI_INFOS = {
     "CHATGPT": {
         "url": "https://api.openai.com/v1/chat/completions",
-        "model": "gpt-4o-mini",
+        "model": "gpt-6-luna",
     },
     "CLAUDE": {
         "url": "https://api.anthropic.com/v1/messages",
@@ -25,19 +25,19 @@ AI_INFOS = {
     },
     "DEEPSEEK": {
         "url": "https://api.deepseek.com/chat/completions",
-        "model": "deepseek-chat",
+        "model": "deepseek-flash",
     },
     "GROQ": {
         "url": "https://api.groq.com/openai/v1/chat/completions",
-        "model": "llama-3.1-8b-instant",
+        "model": "openai/gpt-oss-20b",
     },
     "QWEN": {
         "url": "https://dashscope-intl.aliyuncs.com/compatible-mode/v1/chat/completions",
-        "model": "qwen-turbo",
+        "model": "qwen3.8-flash",
     },
     "GROK": {
         "url": "https://api.x.ai/v1/chat/completions",
-        "model": "grok-3-mini",
+        "model": "grok-4.20-0309-non-reasoning",
     },
     "OLLAMA": {
         "url": "http://localhost:11434/v1/chat/completions",

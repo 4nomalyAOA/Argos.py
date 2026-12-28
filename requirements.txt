@@ -1,10 +1,9 @@
-httpx[socks]
+httpx[socks]>=0.28
 beautifulsoup4
 lxml
 phonenumbers
-camoufox
+camoufox>=0.5
 stem
-aioipapi
 babel
 tqdm
  

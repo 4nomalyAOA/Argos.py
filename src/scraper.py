@@ -12,6 +12,7 @@ from phonenumbers import geocoder, carrier
 import random
 
 TOR_PROXY_URL = "socks5h://127.0.0.1:9050"
+PROXY_PROTOCOLS = ("http", "https", "socks5", "socks5h")
 
 def show_banner():
     """Showing the name and infos about the project"""
@@ -214,7 +215,7 @@ async def process_sitemaps(scraper_tools, sitemap_url):
         soup = BeautifulSoup(response.text, 'xml')
         urls = soup.find_all('loc')
         lastmod_elements = soup.find_all('lastmod')
-        lastmod = [l.text.strip() for l in lastmod_elements if l.text]
+        lastmod = [tools.strip_control_chars(l.text.strip()) for l in lastmod_elements if l.text]
         sitemap = soup.find_all('sitemap')
         #search for all the interesting infos on the sitemap
         if sitemap:
@@ -268,8 +269,11 @@ async def enqueue_links(scraper_tools, links, base_url, limit, seen_urls, queue)
             tqdm.write(f"\n[-] Limit of {limit} URLs reached")
             break
 
-        url = normalize_url(urljoin(base_url, link))
-        if url in seen_urls or not same_site(url, base_url):
+        try:
+            url = normalize_url(urljoin(base_url, link))
+            if url in seen_urls or not same_site(url, base_url):
+                continue
+        except ValueError: #malformed link written in the page
             continue
 
         if robots.can_fetch("*", url):
@@ -312,19 +316,25 @@ def orchestrator_2():
         return None
     try:
         return use_proxy(config)
-    except (KeyError, TypeError) as e:
+    except (KeyError, TypeError, ValueError) as e:
         print(f"\n[-] Error, invalid proxy configuration: {e}")
         return None
 
 def use_proxy(dicti):
     """The user can use his own proxy"""
+    protocol = dicti['protocol']
+    if protocol not in PROXY_PROTOCOLS:
+        raise ValueError(f"protocol must be one of {', '.join(PROXY_PROTOCOLS)}")
+
     address = f"{dicti['address']}:{dicti['port']}"
     username = dicti.get('username')
     passwd = dicti.get('password')
 
     if username and passwd:
+        if protocol.startswith("socks5"):
+            raise ValueError("the browser can't log in to a SOCKS5 proxy, use an HTTP one")
         address = f"{quote(username, safe='')}:{quote(passwd, safe='')}@{address}"
-    return f"{dicti['protocol']}://{address}"
+    return f"{protocol}://{address}"
 
 async def process_url(url, scraper_tools, seen_urls, queue, report_name, args):
     """Orchestrates the scraping pipeline for one URL ◊, returns False if the page is unreachable"""
@@ -514,9 +524,6 @@ async def main(args):
                 if not queue.empty():
                     tqdm.write("\n[+] Waiting some seconds before next URL")
                     await asyncio.sleep(random.uniform(4, 9))
-    except KeyboardInterrupt:
-        print("\n[-] User stopped programm with Control + C")
-        return False
     finally:
         if tor_process:
             tor_process.kill()

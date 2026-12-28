@@ -1,5 +1,5 @@
 {
-    "protocol": "socks5",
+    "protocol": "http",
     "address": "proxy.example.com",
     "port": "1080",
     "username": "my_username",

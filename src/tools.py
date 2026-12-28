@@ -3,10 +3,33 @@ import httpx
 import json
 import re
 from urllib.parse import urljoin
+from bs4 import BeautifulSoup
 from tqdm import tqdm
 from urllib.robotparser import RobotFileParser
 
 OUTPUT_DIR = "output" #every file produced by a scan goes here (ignored by git)
+CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]") #everything but tab and newline
+UNSAFE_FILE_CHARS = re.compile(r"[^\w.-]")
+
+def strip_control_chars(text):
+    """Scraped text is printed: without this, a page could inject terminal escape sequences"""
+    return CONTROL_CHARS.sub("", text)
+
+def parse_html(html):
+    """BeautifulSoup with every text and attribute cleaned, HTML entities included"""
+    soup = BeautifulSoup(html, "html.parser")
+    for node in soup.find_all(string=CONTROL_CHARS.search):
+        node.replace_with(type(node)(strip_control_chars(node))) #type() keeps comments as comments
+    for tag in soup.find_all(True):
+        for name, value in tag.attrs.items():
+            if isinstance(value, str):
+                tag.attrs[name] = strip_control_chars(value)
+    return soup
+
+def image_file_name(img_url, index):
+    """File name taken from the URL, which is untrusted: no path and no hidden file"""
+    name = UNSAFE_FILE_CHARS.sub("_", img_url.split("?")[0].split("/")[-1]).lstrip(".")
+    return name[-100:] or f"image_{index}.jpg"
 
 def output_path(name):
     """Returns the path of a file inside OUTPUT_DIR and creates that folder if needed"""
@@ -38,17 +61,17 @@ class ScrapingTools:
                 if not src:
                     continue
 
-                img_url = urljoin(base_url, src) 
                 try:
+                    img_url = urljoin(base_url, src)
                     res = await client.get(img_url, timeout=5)
                     res.raise_for_status()
-                    file_name = img_url.split("/")[-1].split("?")[0] or f"image_{i}.jpg" #cleaning
+                    file_name = image_file_name(img_url, i)
                     path = os.path.join(directory_name, file_name)
                     with open(path, "wb") as f:
                         f.write(res.content)
                     tqdm.write(f"\n[+] Image saved: {file_name}")
                 except Exception as e:
-                    tqdm.write(f"\n[-] Could not download {img_url}: {e}")
+                    tqdm.write(f"\n[-] Could not download {src}: {e}")
 
     async def load_parser(self, robots_url):
         """Rp.read() tries to get the content without using the proxy, that's why this function exists"""
