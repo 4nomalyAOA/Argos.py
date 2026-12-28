@@ -225,7 +225,5 @@ images/
 robots.txt
 session.json
 *.json
-!example_config.json
 FETCH_HEAD
 .DS_Store
-images
