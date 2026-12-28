@@ -4,55 +4,60 @@ import sys
 import os
 
 # Add the 'src' directory to the path so it can find the other scripts
-sys.path.append('src')
+sys.path.append("src")
 import scraper
 
 print("[*] Starting Argos.py...")
 
+
 def main():
-    # Defining command line arguments 
+    # Defining command line arguments
     parser = argparse.ArgumentParser(description="Argos OSINT Scraper")
-    
+
     parser.add_argument(
-        "-u", "--url", 
-        required=True, 
-        help="URL to scrape (e.g.: https://example.com)"
+        "-u", "--url", required=True, help="URL to scrape (e.g.: https://example.com)"
     )
 
     parser.add_argument(
-        "-d", "--depth", 
-        type=int, 
-        default=10, 
-        help="Number of other URLs found to scrape (default: 10)"
+        "-d",
+        "--depth",
+        type=int,
+        default=10,
+        help="Number of other URLs found to scrape (default: 10)",
     )
 
     parser.add_argument(
-        "--ai_model", 
-        choices=["chatgpt", "claude", "gemini", "mistral", "deepseek", "grok", "qwen", "ollama"],  
-        help="LLM model to export and analyze the JSON file"
+        "--ai_model",
+        choices=[
+            "chatgpt",
+            "claude",
+            "gemini",
+            "mistral",
+            "deepseek",
+            "grok",
+            "qwen",
+            "ollama",
+        ],
+        help="LLM model to export and analyze the JSON file",
     )
 
     parser.add_argument(
-        "--tor", 
-        action="store_true", 
-        help="Enable Tor circuit rotation and tor proxy"
+        "--tor", action="store_true", help="Enable Tor circuit rotation and tor proxy"
     )
 
     parser.add_argument(
-        "--proxy",
-        action="store_true",
-        help="Use your own proxy for anonymity"
+        "--proxy", action="store_true", help="Use your own proxy for anonymity"
     )
 
     parser.add_argument(
-        "-j", "--json", 
-        default="argos_report.json", 
-        help="Filename to save the JSON report"
+        "-j",
+        "--json",
+        default="argos_report.json",
+        help="Filename to save the JSON report",
     )
 
     parser.add_argument(
-        "-i", "--images",
-        help="Your choice about saving the images found on the page"
+        "-i", "--images", help="Your choice about saving the images found on the page"
     )
 
     args = parser.parse_args()
@@ -61,6 +66,7 @@ def main():
     # Launching the scraper
     asyncio.run(scraper.main(args))
     print("[+] Argos scan completed successfully!")
+
 
 if __name__ == "__main__":
     main()
