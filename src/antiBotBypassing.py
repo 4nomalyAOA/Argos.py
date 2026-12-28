@@ -11,7 +11,15 @@ import asyncio
 from urllib.parse import unquote, urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-BLOCKED_TITLES = ("just a moment", "attention required", "access denied")
+#matched inside the page title: full sentences only, so a normal page about captchas isn't caught
+BLOCKED_TITLES = (
+    "just a moment", "attention required", "access denied",
+    "checking your browser", "verifying you are human", "verify you are human",
+    "are you a robot", "are you human", "robot check", "bot verification",
+    "security check", "pardon our interruption", "ddos-guard",
+    #Cloudflare translates its title into the browser's language
+    "un instant…", "un momento…", "nur einen moment",
+)
 BLOCKED_STATUS = (403, 429, 503)
 CHALLENGE_SELECTOR = "#challenge-running, #cf-challenge-running, .cf-browser-verification, form#captcha-form"
 CAPTCHA_WIDGET_SELECTOR = 'iframe[src*="hcaptcha.com"], iframe[src*="recaptcha"]'
