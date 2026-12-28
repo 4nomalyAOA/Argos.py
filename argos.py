@@ -22,7 +22,7 @@ def main():
         "--depth",
         type=int,
         default=10,
-        help="Number of other URLs found to scrape (default: 10)",
+        help="Max new URLs queued from each page and from its sitemap (default: 10)",
     )
 
     parser.add_argument(

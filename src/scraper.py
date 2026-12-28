@@ -270,7 +270,8 @@ async def enqueue_links(scraper_tools, links, base_url, limit, seen_urls, queue)
             break
 
         try:
-            url = normalize_url(urljoin(base_url, link))
+            #sitemap links don't go through parse_html, and they get printed
+            url = normalize_url(urljoin(base_url, tools.strip_control_chars(link)))
             if url in seen_urls or not same_site(url, base_url):
                 continue
         except ValueError: #malformed link written in the page
@@ -337,7 +338,7 @@ def use_proxy(dicti):
     return f"{protocol}://{address}"
 
 async def process_url(url, scraper_tools, seen_urls, queue, report_name, args):
-    """Orchestrates the scraping pipeline for one URL ◊, returns False if the page is unreachable"""
+    """Orchestrates the scraping pipeline for one URL ◊, returns False if the page or the AI failed"""
     print(f"\n==================== ANALYZING ◊: {url} ====================")
 
     proxy_url = scraper_tools.proxy_url
@@ -390,7 +391,9 @@ async def process_url(url, scraper_tools, seen_urls, queue, report_name, args):
                 download_choice = input("\n[?] Do you want to download the images from this page? [y/N]: ")
             
                 if download_choice.lower() == 'y':
-                    folder_name = input("\n[?] Enter directory name to save images: ")
+                    folder_name = ""
+                    while not tools.output_subdirectory(folder_name):
+                        folder_name = input("\n[?] Enter directory name to save images (created inside output/): ")
                     await scraper_tools.download_images(folder_name, images, url)
                 
                 elif download_choice.lower() != 'n':
@@ -442,6 +445,8 @@ async def process_url(url, scraper_tools, seen_urls, queue, report_name, args):
     tools.export_JSON(data, report_name) #export the JSON with the database: data
 
     #--Asking if the user want to export the data to an AI--
+    ai_succeeded = True
+    default_report = f"{report_name.removesuffix('.json')}_ai.md"
     ai = ""
     if not args.ai_model:
         while ai.lower() != 'n' and ai.lower() != 'y':
@@ -453,7 +458,7 @@ async def process_url(url, scraper_tools, seen_urls, queue, report_name, args):
         
                 if provider:
                     content = await AI_analyzer.send_ai(data, provider)
-                    AI_analyzer.content_saver(content)
+                    ai_succeeded = AI_analyzer.content_saver(content, default_report)
 
             elif ai.lower() == 'n':
                 continue
@@ -463,9 +468,9 @@ async def process_url(url, scraper_tools, seen_urls, queue, report_name, args):
     
     else:
         content = await AI_analyzer.send_ai(data, args.ai_model)
-        AI_analyzer.content_saver(content)
+        ai_succeeded = AI_analyzer.content_saver(content, default_report)
 
-    return True
+    return ai_succeeded
 
 
 def report_name_for(base_name, page_number):
@@ -476,7 +481,7 @@ def report_name_for(base_name, page_number):
 
 
 async def main(args):
-    """The main thing, making everything work. Returns True if every page was scraped"""
+    """The main thing, making everything work. Returns True if no page had an error"""
     show_banner()
 
     start_urls = [normalize_url(u) for u in args.url.split(',') if u.strip()]
@@ -495,6 +500,10 @@ async def main(args):
     if use_tor:
         tor_process = antiBotBypassing.tor_proxy()
         proxy_url = TOR_PROXY_URL
+        #launching fails when Tor already runs: fine, as long as it really is Tor on this port
+        if not tor_process and not await antiBotBypassing.is_tor(proxy_url):
+            print("\n[-] No Tor connection, stopping here so your real IP isn't exposed")
+            return False
     else:
         proxy_url = orchestrator_2()
         if not proxy_url:
@@ -528,5 +537,5 @@ async def main(args):
         if tor_process:
             tor_process.kill()
 
-    print(f"\n[+] Task finished: {page_number - failed}/{page_number} page(s) scraped")
+    print(f"\n[+] Task finished: {page_number - failed}/{page_number} page(s) processed without error")
     return failed == 0

@@ -9,6 +9,7 @@ import os
 import random
 import asyncio
 from urllib.parse import unquote, urlsplit
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 BLOCKED_TITLES = ("just a moment", "attention required", "access denied")
 BLOCKED_STATUS = (403, 429, 503)
@@ -32,9 +33,27 @@ def tor_proxy():
     except Exception as e:
         print(f"\n[-] Error during initializing the process: {e}")
 
+async def is_tor(proxy_url):
+    """Asks the Tor project whether the traffic going through proxy_url comes out of Tor"""
+    try:
+        async with httpx.AsyncClient(proxy = proxy_url, timeout=20) as client:
+            response = await client.get('https://check.torproject.org/api/ip')
+            return response.json().get('IsTor') is True
+    except (httpx.HTTPError, ValueError, AttributeError) as e:
+        print(f"\n[-] Could not check the Tor connection: {e}")
+        return False
+
+def valid_timezone(name):
+    """The name comes from the network, and the browser refuses to start with an unknown one"""
+    try:
+        ZoneInfo(name)
+        return True
+    except (ZoneInfoNotFoundError, ValueError, TypeError, OSError):
+        return False
+
 async def localizer(proxy_url):
     """Getting some informations so the navigation context of navigation makes sense with the location of the IP"""
-    infos = {'locale': 'en_US', 'timezone': 'UTC'}
+    infos = {'locale': 'en-US', 'timezone': 'UTC'}
     country_code = None
 
     async with httpx.AsyncClient(proxy = proxy_url, timeout=10) as client:
@@ -45,6 +64,8 @@ async def localizer(proxy_url):
             country_code = location.get('countryCode')
             infos['country'] = location.get('country')
             infos['city'] = location.get('city')
+            if valid_timezone(location.get('timezone')):
+                infos['timezone'] = location['timezone']
         except (httpx.HTTPError, ValueError, AttributeError) as e:
             print(f"\n[-] Error getting IP location: {e}")
 
@@ -52,7 +73,7 @@ async def localizer(proxy_url):
         try:
             lang = Locale.parse(f"und_{country_code}").language #Getting the main language of the country
             infos['locale'] = f"{lang}-{country_code}"
-        except (UnknownLocaleError, ValueError) as e:
+        except (UnknownLocaleError, ValueError, TypeError) as e:
             print(f"\n[-] No locale for {country_code}, keeping the default one: {e}")
     return infos
 
@@ -79,10 +100,7 @@ async def camoufox_bypassing(url, infos, proxy_url):
         "viewport": {"width": 1920, "height": 1080}, 
         "locale": infos['locale'],
         "timezone_id": infos['timezone'],
-        "proxy": playwright_proxy(proxy_url),
-        "extra_http_headers": {
-                "Accept-Language": "en-US,en;q=0.9,en;q=0.8"
-            }
+        "proxy": playwright_proxy(proxy_url)
     }
 
         
@@ -93,6 +111,12 @@ async def camoufox_bypassing(url, infos, proxy_url):
         context = await browser.new_context(**context_options)
         page = await context.new_page()
         soup = None
+        #a JavaScript challenge answers 403/503 then reloads: only the last status counts
+        statuses = []
+        def remember_status(res):
+            if res.request.is_navigation_request() and res.frame == page.main_frame:
+                statuses.append(res.status)
+        page.on("response", remember_status)
         try:
             response = await page.goto(url, timeout=30000)
             await asyncio.sleep(random.uniform(2, 5))
@@ -113,11 +137,16 @@ async def camoufox_bypassing(url, infos, proxy_url):
                     html_content = await page.content()
                     title = await page.title()
                     
-                    print(f"\n[+] Page title: {strip_control_chars(title)}")
-                    soup = parse_html(html_content)
+                    if is_blocked_title(title):
+                        print("\n[-] The page is still blocked")
+                    else:
+                        print(f"\n[+] Page title: {strip_control_chars(title)}")
+                        soup = parse_html(html_content)
+
+                        await context.storage_state(path=storage_file) #saving the data
                     
-                    await context.storage_state(path=storage_file) #saving the data
-                    
+            elif statuses and statuses[-1] >= 400: #an error page isn't the page we asked for
+                print(f"\n[-] The server answered {statuses[-1]}")
             else:                
                 html_content = await page.content()
                 title = await page.title()
@@ -151,10 +180,13 @@ async def change_ip():
         print(f"\n[-] Error, couldn't change the IP: {e}")
 
 
+def is_blocked_title(title):
+    return any(word in title.lower() for word in BLOCKED_TITLES)
+
+
 async def find_captcha(page, response):
     """Search for a page blocked by a captcha, not just a page that embeds one in a form"""
-    title = (await page.title()).lower()
-    blocked = any(word in title for word in BLOCKED_TITLES)
+    blocked = is_blocked_title(await page.title())
     blocked = blocked or await page.query_selector(CHALLENGE_SELECTOR) is not None
 
     if not blocked and response and response.status in BLOCKED_STATUS:

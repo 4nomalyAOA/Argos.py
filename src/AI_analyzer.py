@@ -1,7 +1,8 @@
 import httpx
 import json
+import os
 from getpass import getpass
-from tools import output_path
+from tools import output_path, strip_control_chars, write_new_file
 
 MAX_TOKENS = 16000 #Claude counts its thinking in this limit too
 
@@ -80,14 +81,22 @@ def read_answer(provider, body):
     if provider == "CLAUDE":
         #the first blocks can be "thinking" ones, only keep the text
         text = "".join(block["text"] for block in body["content"] if block["type"] == "text")
+        truncated = body.get("stop_reason") == "max_tokens"
     elif provider == "GEMINI":
-        parts = body["candidates"][0]["content"]["parts"]
+        candidate = body["candidates"][0]
+        parts = candidate["content"]["parts"]
         text = "".join(part.get("text", "") for part in parts if not part.get("thought"))
+        truncated = candidate.get("finishReason") == "MAX_TOKENS"
     else:
-        text = body["choices"][0]["message"]["content"]
+        choice = body["choices"][0]
+        text = choice["message"]["content"]
+        truncated = choice.get("finish_reason") == "length"
 
     if not text:
         raise ValueError("the answer contains no text")
+    if truncated:
+        print("\n[-] Warning: the answer was cut off by the length limit of the model")
+        text += "\n\n[Truncated: the model reached its length limit]\n"
     return text
 
 
@@ -123,12 +132,26 @@ async def send_ai(data, provider):
         return None
 
 
-def content_saver(content):
-    """Saving the content the AI made"""
+def content_saver(content, default_name):
+    """Saves the AI's answer without overwriting anything, returns False if nothing was saved"""
     if not content:
         print("\n[-] Nothing to save")
-        return
-    file_name = output_path(input("\n[?] Enter the name of the file you save the AI content in: "))
-    with open(file_name, 'w', encoding= 'utf-8') as f:
-        f.write(content) #writing the content in a file
-    print(f"\n[+] Content successfully saved in: {file_name}")
+        return False
+
+    answer = input(f"\n[?] Enter the name of the file you save the AI content in (default: {default_name}): ")
+    name = os.path.basename(answer.strip())
+    if name in ("", ".", ".."):
+        name = default_name
+
+    #the answer was paid for: if the chosen name can't be written, fall back to the default one
+    for candidate in dict.fromkeys((name, default_name)):
+        try:
+            path = write_new_file(output_path(candidate), content)
+        except (OSError, ValueError) as e:
+            print(f"\n[-] Could not save in {candidate!r}: {e}")
+            continue
+        print(f"\n[+] Content successfully saved in: {path}")
+        return True
+
+    print(f"\n[-] Here is the answer so it isn't lost:\n{strip_control_chars(content)}")
+    return False

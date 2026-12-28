@@ -36,6 +36,29 @@ def output_path(name):
     os.makedirs(OUTPUT_DIR, exist_ok=True)
     return os.path.join(OUTPUT_DIR, name)
 
+def output_subdirectory(name):
+    """Path of a folder strictly inside OUTPUT_DIR, or None if name points elsewhere"""
+    path = output_path(name.strip())
+    root = os.path.realpath(OUTPUT_DIR)
+    target = os.path.realpath(path)
+    if target == root or os.path.commonpath([root, target]) != root:
+        return None
+    return path
+
+def write_new_file(path, content):
+    """Writes without ever overwriting: adds _2, _3... to the name. Returns the path used"""
+    stem, extension = os.path.splitext(path)
+    mode, encoding = ("xb", None) if isinstance(content, bytes) else ("x", "utf-8")
+    number = 1
+    while True:
+        candidate = path if number == 1 else f"{stem}_{number}{extension}"
+        try:
+            with open(candidate, mode, encoding=encoding) as f:
+                f.write(content)
+            return candidate
+        except FileExistsError:
+            number += 1
+
 class ScrapingTools:
     """Useful class containing the proxy stuff and others utilities"""
     def __init__(self, proxy_url):
@@ -48,13 +71,17 @@ class ScrapingTools:
 
     async def download_images(self, directory_name, img_tags, base_url):
         """Downloads all images found on the page"""
-        directory_name = output_path(directory_name)
-        async with self.client() as client:
-            if not os.path.exists(directory_name):
-                os.makedirs(directory_name)
-            else:
-                print("\n[-] Directory already exists.")
+        directory_name = output_subdirectory(directory_name)
+        if not directory_name:
+            print("\n[-] Images need their own folder inside output/, nothing downloaded")
+            return
+        try:
+            os.makedirs(directory_name, exist_ok=True)
+        except OSError as e:
+            print(f"\n[-] Could not create the image folder: {e}")
+            return
 
+        async with self.client() as client:
             for i, img in enumerate(tqdm(img_tags, desc = "Downloading the images...")):
                 #saving image by image in the directory
                 src = img.get('src')
@@ -66,10 +93,8 @@ class ScrapingTools:
                     res = await client.get(img_url, timeout=5)
                     res.raise_for_status()
                     file_name = image_file_name(img_url, i)
-                    path = os.path.join(directory_name, file_name)
-                    with open(path, "wb") as f:
-                        f.write(res.content)
-                    tqdm.write(f"\n[+] Image saved: {file_name}")
+                    path = write_new_file(os.path.join(directory_name, file_name), res.content)
+                    tqdm.write(f"\n[+] Image saved: {os.path.basename(path)}")
                 except Exception as e:
                     tqdm.write(f"\n[-] Could not download {src}: {e}")
 
@@ -111,7 +136,7 @@ class ScrapingTools:
                 else:
                     print(f"\n[-] Impossible to save the text from {url} (HTTP status : {response.status_code} ")
                     return False
-            except httpx.RequestException as e:
+            except (httpx.HTTPError, OSError) as e:
                 print(f"\n[-] Error in the downloading {url} : {e}")
                 return False
             
@@ -121,7 +146,11 @@ class ScrapingTools:
             try:
                 response = await client.get(url, timeout = 5)
                 if response.status_code == 200: 
-                    response_h = response.headers
+                    #headers are printed later: same escape sequence risk as the page itself
+                    response_h = httpx.Headers(
+                        [(name, strip_control_chars(value)) for name, value in response.headers.multi_items()],
+                        encoding=response.headers.encoding,
+                    )
                     if response_h:
                         print("\n[+] Headers found") 
                         return response_h #headers found, returning them
