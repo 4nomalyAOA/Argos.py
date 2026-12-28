@@ -213,7 +213,7 @@ def analyze_security_headers(response_h):
 
 def export_JSON(database, name):
     """Export all the infos in a JSON file wich can be sent to an AI using an API"""
-    filename = output_path(f"{name}.json")
+    filename = output_path(name if name.endswith(".json") else f"{name}.json") #no double .json extension
     with open(filename, 'w', encoding='utf-8') as f:
         json.dump(database, f, indent=4, ensure_ascii=False) #saving the data
         print(f"\n Data successfully saved in : {filename}")

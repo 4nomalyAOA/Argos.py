@@ -1,6 +1,7 @@
-import httpx 
+import httpx
 import json
-from urllib.parse import urljoin 
+from urllib.parse import urljoin
+from tools import output_path
 
 
 AI_INFOS = {
@@ -151,8 +152,8 @@ async def send_ai(data, provider):
                
 def content_saver(content):
     """Saving the content the AI made"""
-    file_name = input("\n[?] Enter the name of the file you save the AI content in")           
-    with open(file_name, 'w', encoding= 'utf-8') as f: 
+    file_name = output_path(input("\n[?] Enter the name of the file you save the AI content in: "))
+    with open(file_name, 'w', encoding= 'utf-8') as f:
         f.write(content) #writing the content in a file
     print(f"\n[+] Content successfully saved in: {file_name}")       
     

@@ -8,6 +8,7 @@ import httpx
 from camoufox.async_api import AsyncCamoufox as camoufox
 import re
 from tqdm import tqdm
+from tools import output_path
 import os
 import random
 import asyncio
@@ -65,7 +66,7 @@ async def localizer(proxy_url):
 async def camoufox_bypassing(url, infos, proxy_url):
     """Create a navigator so anti-bots systems don't spot you"""
     
-    storage_file = "session.json"
+    storage_file = output_path("session.json")
     storage_arg = storage_file if os.path.exists(storage_file) else None
     
     playwright_proxy = proxy_url
@@ -126,9 +127,9 @@ async def camoufox_bypassing(url, infos, proxy_url):
             print(f"\n[-] Error during getting the HTML content: {e}")
             
         finally:
-            try: 
+            try:
                 await browser.close()
-            except:
+            except Exception:
                 pass
         return soup
 

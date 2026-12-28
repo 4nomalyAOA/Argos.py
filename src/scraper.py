@@ -243,7 +243,7 @@ def ask_url_limit(args):
         limit = int(limit) if limit.strip().isdigit() else 10 #check if it's really a number and transform the input into a number
     else:
         limit = args.depth
-        return limit
+    return limit
    
 async def orchestrator(scraper_tools, sitemap_url, robots_url, visited_pages, queue, args):
     """Orchestrates all the others fonctions working with Robots.txt and sitemap.xml"""
