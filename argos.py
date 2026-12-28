@@ -4,10 +4,9 @@ import sys
 import os
 
 # Add the 'src' directory to the path so it can find the other scripts
-sys.path.append("src")
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "src"))
+import AI_analyzer
 import scraper
-
-print("[*] Starting Argos.py...")
 
 
 def main():
@@ -28,16 +27,7 @@ def main():
 
     parser.add_argument(
         "--ai_model",
-        choices=[
-            "chatgpt",
-            "claude",
-            "gemini",
-            "mistral",
-            "deepseek",
-            "grok",
-            "qwen",
-            "ollama",
-        ],
+        choices=[name.lower() for name in AI_analyzer.AI_INFOS],
         help="LLM model to export and analyze the JSON file",
     )
 
@@ -61,10 +51,12 @@ def main():
     )
 
     args = parser.parse_args()
+    print("[*] Starting Argos.py...")
     print(f"[*] Target: {args.url}")
 
     # Launching the scraper
-    asyncio.run(scraper.main(args))
+    if not asyncio.run(scraper.main(args)):
+        sys.exit("[-] Argos scan finished with errors")
     print("[+] Argos scan completed successfully!")
 
 

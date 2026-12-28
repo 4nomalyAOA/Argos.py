@@ -16,8 +16,7 @@ pip install -r requirements.txt
 ## 2. First Execution 
 
 By default, Argos leverages a proxy to ensure anonymity and IP rotation. Ensure your local Tor or proxy service is running, then launch the main script:
-python src/scraper.py
-or easier:
+python3 argos.py --url https://example.com
 
 Launch a basic script with claude analyzing:
 python3 argos.py --url https://example.com --tor --ai_model claude
@@ -34,4 +33,4 @@ Depending on your operational requirements, you can adjust your setup using the 
 
 - Without Authentication (Open Proxies): Configure your network parameters following examples/example_proxy_no_auth.json.
 - With Authentication (Paid / Secured Proxies): Use examples/example_proxy_auth.json by providing your custom username and password.
-- Session Persistence: Load and save your browser cookies and storage states using the structure defined in examples/example_session.json. Every time you visit a page, the cookies will be saved in output/session.json and if this file doesn't exist, it'll be created automatically.
+- Session Persistence: Load and save your browser cookies and storage states using the structure defined in examples/example_session.json. Every time you visit a page, the cookies of each site are saved in output/session_<host>.json and if this file doesn't exist, it'll be created automatically.

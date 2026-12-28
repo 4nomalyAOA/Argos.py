@@ -15,13 +15,18 @@ def output_path(name):
 
 class ScrapingTools:
     """Useful class containing the proxy stuff and others utilities"""
-    def __init__(self, proxy_port="9050"):
-       self.proxy_url = f"socks5h://127.0.0.1:{proxy_port}"
+    def __init__(self, proxy_url):
+        self.proxy_url = proxy_url
+        self._robots_parsers = {}
+
+    def client(self):
+        """Every request of the scraper goes through the chosen proxy"""
+        return httpx.AsyncClient(proxy = self.proxy_url, timeout = 10, follow_redirects = True)
 
     async def download_images(self, directory_name, img_tags, base_url):
         """Downloads all images found on the page"""
         directory_name = output_path(directory_name)
-        async with httpx.AsyncClient(proxy = self.proxy_url, timeout=10) as client:
+        async with self.client() as client:
             if not os.path.exists(directory_name):
                 os.makedirs(directory_name)
             else:
@@ -36,6 +41,7 @@ class ScrapingTools:
                 img_url = urljoin(base_url, src) 
                 try:
                     res = await client.get(img_url, timeout=5)
+                    res.raise_for_status()
                     file_name = img_url.split("/")[-1].split("?")[0] or f"image_{i}.jpg" #cleaning
                     path = os.path.join(directory_name, file_name)
                     with open(path, "wb") as f:
@@ -46,22 +52,32 @@ class ScrapingTools:
 
     async def load_parser(self, robots_url):
         """Rp.read() tries to get the content without using the proxy, that's why this function exists"""
+        if robots_url in self._robots_parsers:
+            return self._robots_parsers[robots_url]
+
         rp = RobotFileParser()
         rp.set_url(robots_url)
-        async with httpx.AsyncClient(proxy = self.proxy_url, timeout = 10) as client: #request with httpx and the proxy
+        async with self.client() as client: #request with httpx and the proxy
             try:
                 robots = await client.get(robots_url)
-                if robots.status_code == 200:
-                    rp.parse(robots.text.splitlines()) 
-            except Exception as e:
+                status = robots.status_code
+                if status == 200:
+                    rp.parse(robots.text.splitlines())
+                elif 400 <= status < 500 and status not in (401, 403):
+                    rp.parse([]) #no robots.txt: everything is allowed
+            except httpx.HTTPError as e:
                 print(f"\n[-] Error, failed to load the robots.txt: {e}")
+
+        #A parser that never parsed anything forbids everything, and we retry next time
+        if rp.mtime():
+            self._robots_parsers[robots_url] = rp
         return rp
 
 
     async def download_text(self, output, url):
         """Downloading the file"""
         output = output_path(output)
-        async with httpx.AsyncClient(proxy = self.proxy_url, timeout=10) as client:
+        async with self.client() as client:
             try:
                 response = await client.get(url, timeout=10)
                 if response.status_code == 200:
@@ -78,7 +94,7 @@ class ScrapingTools:
             
     async def get_headers(self, url):
         """Get the headers of the HTTP request"""
-        async with httpx.AsyncClient(proxy = self.proxy_url, timeout=10) as client:
+        async with self.client() as client:
             try:
                 response = await client.get(url, timeout = 5)
                 if response.status_code == 200: 
@@ -204,10 +220,10 @@ def analyze_security_headers(response_h):
         
     cache = response_h.get('Cache-Control')
     if cache:
-        print("\n[+] Cache-Control found, no vuln")
+        print("\n[+] Cache-Control header found")
         secur_headers["Cache-Control"] = True
     else:
-        print("\n[-] No Cache-Control found, vuln found") #Yes, cache-control is important 
+        print("\n[-] No Cache-Control header found")
         secur_headers["Cache-Control"] = False
     return secur_headers
 
@@ -264,9 +280,11 @@ def site_type_detector2000(soup):
         ]
     }
 
+    html = str(soup)
     for site_type, patterns in KEYWORDS_DICTIONARY.items():
         for pattern in patterns:
-            if re.search(pattern, str(soup), re.IGNORECASE): #check for matching patterns
+            #whole words only, so "post" doesn't match "postcss"
+            if re.search(rf"\b{re.escape(pattern)}\b", html, re.IGNORECASE):
                 score[site_type] += 1
 
     type_detected = max(score, key=score.get)
@@ -288,7 +306,10 @@ def find_file():
         print(f"\n[-] Error, the file located at {path} isn't found")
         return False
     except PermissionError:
-        print(f"\n[-] Error, we don't have the perms to read this file")
+        print("\n[-] Error, we don't have the perms to read this file")
+        return False
+    except (OSError, ValueError) as e:
+        print(f"\n[-] Error, the file located at {path} isn't a valid JSON file: {e}")
         return False
     
 

@@ -1,9 +1,7 @@
 import re
-import httpx
 from bs4 import BeautifulSoup
-from urllib.parse import urljoin
+from urllib.parse import quote, urldefrag, urljoin, urlsplit
 import phonenumbers
-from urllib.robotparser import RobotFileParser
 import tools
 from bs4 import Comment
 import antiBotBypassing
@@ -12,6 +10,8 @@ import AI_analyzer
 from tqdm import tqdm
 from phonenumbers import geocoder, carrier
 import random
+
+TOR_PROXY_URL = "socks5h://127.0.0.1:9050"
 
 def show_banner():
     """Showing the name and infos about the project"""
@@ -152,7 +152,7 @@ def extract_contacts(text):
 async def check_robots(scraper_tools, url):
     """Checks for robots.txt"""
     robots_url = urljoin(url, "/robots.txt") #Create the full url with the domain + the /robots.txt
-    async with httpx.AsyncClient(proxy = scraper_tools.proxy_url, timeout=10) as client:
+    async with scraper_tools.client() as client:
         try:
             res = await client.get(robots_url, timeout=5)
             if res.status_code == 200: #page found
@@ -168,7 +168,7 @@ async def check_robots(scraper_tools, url):
 async def check_sitemap(scraper_tools, url):
     """Check for sitemap.xml"""
     sitemap_url = urljoin(url, "/sitemap.xml")
-    async with httpx.AsyncClient(proxy = scraper_tools.proxy_url, timeout=10) as client:
+    async with scraper_tools.client() as client:
         try:
             res2 = await client.get(sitemap_url, timeout=5) #searching with the proxy
             if res2.status_code == 200:
@@ -202,7 +202,7 @@ async def process_robots(robots_url, scraper_tools):
 
 async def process_sitemaps(scraper_tools, sitemap_url):
     """Analyze the sitemap"""
-    async with httpx.AsyncClient(proxy = scraper_tools.proxy_url, timeout=10) as client: #opening the browser
+    async with scraper_tools.client() as client: #opening the browser
         try:
             response = await client.get(sitemap_url, timeout=10) #get the page with the proxy and the navigator
             response.raise_for_status()
@@ -220,7 +220,7 @@ async def process_sitemaps(scraper_tools, sitemap_url):
         if sitemap:
             print(f"\n[+] Others sitemaps found: {[s.text.strip() for s in sitemap]}")
         else:
-            print(f"\n[-] No others sitemaps urls found")
+            print("\n[-] No others sitemaps urls found")
         if lastmod:
             last_date = lastmod[0]
             
@@ -244,47 +244,41 @@ def ask_url_limit(args):
     else:
         limit = args.depth
     return limit
-   
-async def orchestrator(scraper_tools, sitemap_url, robots_url, visited_pages, queue, args):
-    """Orchestrates all the others fonctions working with Robots.txt and sitemap.xml"""
-    if robots_url:
-        await process_robots(robots_url, scraper_tools)
-    if sitemap_url:
-        urls = await process_sitemaps(scraper_tools, sitemap_url)
-        if urls:
-            limit = ask_url_limit(args) #defines a limit so you don't scrap thousands of urls
-            await test_url(scraper_tools, urls, robots_url, limit,  visited_pages, queue)
 
-async def test_url(scraper_tools, urls, robots_url, limit, visited_pages, queue):
-    """Test the url(s) found in the sitemap.xml"""
-    if not robots_url:
-            print("\n[-] No robots.txt — skipping permission check")
-            return False
-        
-    added = 0    
-    user_agent = '*' #all the user agents
-    rp = await scraper_tools.load_parser(robots_url)
-    url_list = [loc.text.strip() for loc in urls] #extracting every url text for every url tag found
-    
-    
-    for i, url in enumerate(tqdm(url_list, desc = "Processing...", colour = 'green')):
+def normalize_url(url):
+    """Drops the #fragment and adds the missing "/" so a page is only visited once"""
+    parts = urlsplit(urldefrag(url.strip())[0])
+    return parts._replace(path=parts.path or "/").geturl()
+
+def same_site(url, base_url):
+    """True if url is a web page on the same host as base_url ("www." is ignored)"""
+    target = urlsplit(url)
+    if target.scheme not in ("http", "https"):
+        return False
+    base_host = (urlsplit(base_url).hostname or "").removeprefix("www.")
+    return (target.hostname or "").removeprefix("www.") == base_host
+
+async def enqueue_links(scraper_tools, links, base_url, limit, seen_urls, queue):
+    """Adds to the queue up to `limit` new links of the same site, if robots.txt allows them"""
+    robots = await scraper_tools.load_parser(urljoin(base_url, "/robots.txt"))
+    added = 0
+
+    for link in tqdm(links, desc = "Processing...", colour = "green"):
         if added >= limit:
             tqdm.write(f"\n[-] Limit of {limit} URLs reached")
             break
-        
-        if url in visited_pages or url.startswith('javascript:'):
+
+        url = normalize_url(urljoin(base_url, link))
+        if url in seen_urls or not same_site(url, base_url):
             continue
-        
-        autorisation = rp.can_fetch(user_agent, url)
-        if autorisation:
-            print(f"\n[+] We can fetch this URL: {url}")
+
+        if robots.can_fetch("*", url):
+            seen_urls.add(url)
             await queue.put(url)
-            print("URL added to the queue") 
+            tqdm.write(f"\n[+] URL added to the queue: {url}")
             added += 1
-            
         else:
-            print(f"\n[-] We can't fetch this URL: {url}")
-        
+            tqdm.write(f"\n[-] We can't fetch this URL: {url}")
 
 def comments(soup):
     """Search for comments left by the dev"""
@@ -311,70 +305,35 @@ def find_URL(soup):
             tqdm.write(f"\n[+] URLs on the page: {href_pres}")
     return urls_list
 
-async def test2_url(scraper_tools, robots_url, urls_list, limit, domain, visited_pages, queue):
-    """Another version of test_url but for the urls found on the page"""
-    if not robots_url or not urls_list:
-            print("\n[-] No robots.txt — skipping permission check or no URL(s) found on the page")
-            return False
-    added = 0
-    user_agent = '*'
-    rp = await scraper_tools.load_parser(robots_url)
-    
-    for i, url in enumerate(tqdm(urls_list, desc = "Processing...", colour = "green")):
-        if added >= limit: 
-            tqdm.write(f"\n[-] Limit of {limit} URLs reached")
-            break
-        
-        urll = urljoin(domain, url)
-        
-        if urll in visited_pages or urll.startswith('javascript:'):
-            continue
-        
-        autorisation = rp.can_fetch(user_agent, urll) #Try to fetch the the url
-        if autorisation:
-            print(f"\n[+] We can fetch this URL: {urll}")
-            await queue.put(urll)
-            print("\n[+] URL added to the queue") 
-            added += 1
-            
-        else:
-            print(f"\n[-] We can't fetch this URL: {urll}")
-            
-
 def orchestrator_2():
-    """To orchestrate the two others functions"""
-    dicti = tools.find_file()
-    if dicti:
-        proxy = use_proxy(dicti) #dicti is the dictionairy containing all the informations to connect to the proxy
-        return proxy
-    else:
+    """Builds the URL of the user's own proxy, or returns None if it can't"""
+    config = tools.find_file()
+    if not config:
+        return None
+    try:
+        return use_proxy(config)
+    except (KeyError, TypeError) as e:
+        print(f"\n[-] Error, invalid proxy configuration: {e}")
         return None
 
 def use_proxy(dicti):
     """The user can use his own proxy"""
-    protocol = dicti['protocol']
-    address = dicti['address']
-    port = dicti['port']
-    username = dicti['username']
-    passwd = dicti['password']
-    
-    if username and passwd:
-        proxy_url = f"{protocol}://{username}:{passwd}@{address}:{port}" #create the Url
-        return proxy_url
-    else:
-        proxy_url = f"{protocol}://{address}:{port}"
-        return proxy_url
+    address = f"{dicti['address']}:{dicti['port']}"
+    username = dicti.get('username')
+    passwd = dicti.get('password')
 
-async def process_url(url, scraper_tools, proxy_url, tor_process, visited_pages, queue, args):
-    """Orchestrates the scraping pipeline for one URL ◊"""
+    if username and passwd:
+        address = f"{quote(username, safe='')}:{quote(passwd, safe='')}@{address}"
+    return f"{dicti['protocol']}://{address}"
+
+async def process_url(url, scraper_tools, seen_urls, queue, report_name, args):
+    """Orchestrates the scraping pipeline for one URL ◊, returns False if the page is unreachable"""
     print(f"\n==================== ANALYZING ◊: {url} ====================")
-    
-    if url in visited_pages:
-        print("\n[-] Page already visited")
-        return
-    
+
+    proxy_url = scraper_tools.proxy_url
+
     #--Initialising the proxy part--
-    if not tor_process:
+    if proxy_url == TOR_PROXY_URL:
         await antiBotBypassing.change_ip()
     await asyncio.sleep(10)
 
@@ -384,7 +343,7 @@ async def process_url(url, scraper_tools, proxy_url, tor_process, visited_pages,
 
     if not soup:
         print(f"\n[-] Error, could not reach {url}")
-        return
+        return False
 
     text_content = soup.get_text()
 
@@ -413,6 +372,8 @@ async def process_url(url, scraper_tools, proxy_url, tor_process, visited_pages,
     
     #--Asking for the downloading choice--
     if images:
+        data['Images'] = tools.display_images_src(images)
+
         if not args.images:
             
             while download_choice.lower() != 'y' and download_choice.lower() != 'n':
@@ -422,10 +383,7 @@ async def process_url(url, scraper_tools, proxy_url, tor_process, visited_pages,
                     folder_name = input("\n[?] Enter directory name to save images: ")
                     await scraper_tools.download_images(folder_name, images, url)
                 
-                elif download_choice.lower() == 'n':
-                    data['Images'] = tools.display_images_src(images)
-                
-                else:
+                elif download_choice.lower() != 'n':
                     print("\n[-] No valid input entered")
                     
         else:
@@ -448,12 +406,16 @@ async def process_url(url, scraper_tools, proxy_url, tor_process, visited_pages,
     if sitemap_url:
         data["Sitemap.xml link"] = sitemap_url
 
-    await orchestrator(scraper_tools, sitemap_url, robots_url, visited_pages, queue, args)
-    
-    if not args.depth:
-        await test2_url(scraper_tools, robots_url, find_URL(soup), ask_url_limit(), url, visited_pages, queue)
-    else:
-        await test2_url(scraper_tools, robots_url, find_URL(soup), args.depth, url, visited_pages, queue)
+    limit = ask_url_limit(args) #defines a limit so you don't scrap thousands of urls
+
+    if robots_url:
+        await process_robots(robots_url, scraper_tools)
+    if sitemap_url:
+        sitemap_urls = await process_sitemaps(scraper_tools, sitemap_url) or []
+        links = [loc.text.strip() for loc in sitemap_urls]
+        await enqueue_links(scraper_tools, links, url, limit, seen_urls, queue)
+
+    await enqueue_links(scraper_tools, find_URL(soup), url, limit, seen_urls, queue)
 
     data["Comments"] = comments(soup)
 
@@ -465,15 +427,10 @@ async def process_url(url, scraper_tools, proxy_url, tor_process, visited_pages,
         data["Server infos"] = tools.analyze_server_info(response_h1)
         data["Security headers"] = tools.analyze_security_headers(response_h1)
     
-    if not args.json:
-        name = input("\n[?] What name do you want to give the JSON file?")
-    else:
-        name = args.json
-    
     #--Exporting the data--
 
-    tools.export_JSON(data, name) #export the JSON with the database: data
-    
+    tools.export_JSON(data, report_name) #export the JSON with the database: data
+
     #--Asking if the user want to export the data to an AI--
     ai = ""
     if not args.ai_model:
@@ -495,85 +452,74 @@ async def process_url(url, scraper_tools, proxy_url, tor_process, visited_pages,
                 print("\n[-] No valid input entered")
     
     else:
-        provider = args.ai_model
-        content = await AI_analyzer.send_ai(data, provider)
+        content = await AI_analyzer.send_ai(data, args.ai_model)
         AI_analyzer.content_saver(content)
-            
-    visited_pages.add(url)
-            
+
+    return True
+
+
+def report_name_for(base_name, page_number):
+    """argos_report.json for the first page, then argos_report_2.json and so on"""
+    if page_number == 1:
+        return base_name
+    return f"{base_name.removesuffix('.json')}_{page_number}.json"
+
 
 async def main(args):
-    """The main thing, making everything work"""
+    """The main thing, making everything work. Returns True if every page was scraped"""
     show_banner()
-    tor_process = None
-    
-    try:
-        queue = asyncio.Queue()
-        visited_pages = set()
-        
-        if not args.url:
-            raw_urls = input("\n[?] Enter one or multiple URLs separated by commas: ")
-            urls = set([u.strip() for u in raw_urls.split(',') if u.strip()]) #The list of urls
-            
-            for url in tqdm(urls, desc="Adding the Url(s) to the queue..."):
-                queue.put_nowait(url)
-        else:
-            urls = set([u.strip() for u in args.url.split(',') if u.strip()])
-            for url in tqdm(urls, desc="Adding the Url(s) to the queue..."):
-                queue.put_nowait(url)
-                    
-        tor_process = None
-        proxy_url = "socks5h://127.0.0.1:9050" #The default value of the proxy 
-    
-        if args.tor:
-            tor_process = antiBotBypassing.tor_proxy()
-            proxy_url = "socks5h://127.0.0.1:9050"
-        
-        elif args.proxy:
-            proxy_url = orchestrator_2()
-        
-        else:
-            #Interactive mode if no args
-            tor_bool = input("\n[?] Do you want to use your own proxy or the tor proxy ? [Y/Tor]")
-            if tor_bool.lower() == 'y':
-                proxy_url = orchestrator_2()
-                
-            else:
-                tor_process = antiBotBypassing.tor_proxy()
-                proxy_url = "socks5h://127.0.0.1:9050"
-        
-        try: 
-            scraper_tools = tools.ScrapingTools(proxy_port="9050")
-            
-            bar = tqdm(desc = "Global progression", colour = "green")
 
+    start_urls = [normalize_url(u) for u in args.url.split(',') if u.strip()]
+    seen_urls = set(start_urls)
+    queue = asyncio.Queue()
+    for url in dict.fromkeys(start_urls): #removes the duplicates and keeps the order
+        queue.put_nowait(url)
+
+    use_tor = args.tor
+    if not args.tor and not args.proxy:
+        #Interactive mode if no args
+        choice = input("\n[?] Do you want to use your own proxy or the tor proxy ? [Y/Tor]")
+        use_tor = choice.lower() != 'y'
+
+    tor_process = None
+    if use_tor:
+        tor_process = antiBotBypassing.tor_proxy()
+        proxy_url = TOR_PROXY_URL
+    else:
+        proxy_url = orchestrator_2()
+        if not proxy_url:
+            print("\n[-] No usable proxy, stopping here so your real IP isn't exposed")
+            return False
+
+    scraper_tools = tools.ScrapingTools(proxy_url)
+    page_number = 0
+    failed = 0
+
+    try:
+        with tqdm(desc = "Global progression", colour = "green") as bar:
             while not queue.empty():
-                url = await queue.get()
-                await process_url(url, scraper_tools, proxy_url, tor_process, visited_pages, queue, args)
-                tqdm.write("\n[+] Waiting some seconds before next URL")
-                
-                queue.task_done() #remove the task
-                
+                url = queue.get_nowait()
+                page_number += 1
+                report_name = report_name_for(args.json, page_number)
+
+                try:
+                    if not await process_url(url, scraper_tools, seen_urls, queue, report_name, args):
+                        failed += 1
+                except Exception as e: #one broken page must not stop the whole scan
+                    print(f"\n[-] Error while processing {url}: {type(e).__name__}: {e}")
+                    failed += 1
+
                 bar.update(1)
-                
-                await asyncio.sleep(random.uniform(4, 9))
-            
-            bar.close()
-            
-        except KeyboardInterrupt:
-            print("\n[-] User stopped programm with Control + C")
-        except SystemExit:  
-            print("\n[-] Shortcut detected, exiting the programm...")
-        finally:
-            if tor_process != None:
-                tor_process.kill()
-            print("\n[+] Task finished")       
-        return tor_process
+
+                if not queue.empty():
+                    tqdm.write("\n[+] Waiting some seconds before next URL")
+                    await asyncio.sleep(random.uniform(4, 9))
+    except KeyboardInterrupt:
+        print("\n[-] User stopped programm with Control + C")
+        return False
     finally:
         if tor_process:
             tor_process.kill()
-    
-    
-if __name__ == "__main__":
-    asyncio.run(main())
 
+    print(f"\n[+] Task finished: {page_number - failed}/{page_number} page(s) scraped")
+    return failed == 0

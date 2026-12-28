@@ -3,15 +3,19 @@ import stem.process
 from stem.control import Controller
 from stem.control import Signal
 import aioipapi
-from babel import Locale
+from babel import Locale, UnknownLocaleError
 import httpx
 from camoufox.async_api import AsyncCamoufox as camoufox
-import re
-from tqdm import tqdm
 from tools import output_path
 import os
 import random
 import asyncio
+from urllib.parse import unquote, urlsplit
+
+BLOCKED_TITLES = ("just a moment", "attention required", "access denied")
+BLOCKED_STATUS = (403, 429, 503)
+CHALLENGE_SELECTOR = "#challenge-running, #cf-challenge-running, .cf-browser-verification, form#captcha-form"
+CAPTCHA_WIDGET_SELECTOR = 'iframe[src*="hcaptcha.com"], iframe[src*="recaptcha"]'
 
 def tor_proxy():
     """Creating a Tor proxy so anti-bot programms don't spot your ip as sus"""
@@ -53,31 +57,37 @@ async def localizer(proxy_url):
 
 
     if country_code:
-        local = Locale.parse(f"und_{country_code}")  
-        lang = local.language #Getting the main language of the country
-        locale = f"{lang}-{country_code}"
-        infos['locale'] = locale 
-    else:
-        locale = f"en_US"
-        infos['locale'] = locale 
+        try:
+            lang = Locale.parse(f"und_{country_code}").language #Getting the main language of the country
+            infos['locale'] = f"{lang}-{country_code}"
+        except (UnknownLocaleError, ValueError) as e:
+            print(f"\n[-] No locale for {country_code}, keeping the default one: {e}")
     return infos
+
+
+def playwright_proxy(proxy_url):
+    """Playwright wants the credentials apart from the server address, and no socks5h"""
+    parts = urlsplit(proxy_url)
+    scheme = "socks5" if parts.scheme == "socks5h" else parts.scheme
+    proxy = {"server": f"{scheme}://{parts.netloc.rsplit('@', 1)[-1]}"}
+    if parts.username:
+        proxy["username"] = unquote(parts.username)
+        proxy["password"] = unquote(parts.password or "")
+    return proxy
 
 
 async def camoufox_bypassing(url, infos, proxy_url):
     """Create a navigator so anti-bots systems don't spot you"""
     
-    storage_file = output_path("session.json")
+    #one cookie jar per site, so sessions are never shared between targets
+    storage_file = output_path(f"session_{urlsplit(url).hostname}.json")
     storage_arg = storage_file if os.path.exists(storage_file) else None
-    
-    playwright_proxy = proxy_url
-    if proxy_url and proxy_url.startswith("socks5h://"):
-        playwright_proxy = proxy_url.replace("socks5h://", "socks5://")
-            
+
     context_options = { #context of navigation
         "viewport": {"width": 1920, "height": 1080}, 
         "locale": infos['locale'],
         "timezone_id": infos['timezone'],
-        "proxy": {"server": playwright_proxy} if playwright_proxy else None,
+        "proxy": playwright_proxy(proxy_url),
         "extra_http_headers": {
                 "Accept-Language": "en-US,en;q=0.9,en;q=0.8"
             }
@@ -92,9 +102,9 @@ async def camoufox_bypassing(url, infos, proxy_url):
         page = await context.new_page()
         soup = None
         try:
-            await page.goto(url, timeout=30000)
+            response = await page.goto(url, timeout=30000)
             await asyncio.sleep(random.uniform(2, 5))
-            if await find_captcha(page):
+            if await find_captcha(page, response):
                 #The following code is just used to open the browser so the user solves the the captcha, then the browser is re-opened in invisible mode 
                 await browser.close()
                 
@@ -145,30 +155,15 @@ async def change_ip():
         print(f"\n[-] Error, couldn't change the IP: {e}")
 
 
-async def find_captcha(page):
-    """Search for captcha after the page loading"""
-    CAPTCHA_CONFIG = {
-        "BLOCKED_TITLES": [
-            "Just a moment",
-            "Attention Required",
-            "Access Denied"
-        ],
-        "CHALLENGE_MARKERS": [
-            "cf-browser-verification",
-            "challenge-running"
-        ],
-        "IFRAME_KEYWORDS": [
-            "hcaptcha",
-            "recaptcha"
-        ]
-    }
-    
-    html_content = await page.content()
-    
-    for patterns in CAPTCHA_CONFIG.values():
-           for pattern in patterns:
-               if re.search(pattern, str(html_content), re.IGNORECASE): #check for matching patterns
-                   print("\n[+] Captcha probably found")
-                   return True
-    return False
-      
+async def find_captcha(page, response):
+    """Search for a page blocked by a captcha, not just a page that embeds one in a form"""
+    title = (await page.title()).lower()
+    blocked = any(word in title for word in BLOCKED_TITLES)
+    blocked = blocked or await page.query_selector(CHALLENGE_SELECTOR) is not None
+
+    if not blocked and response and response.status in BLOCKED_STATUS:
+        blocked = await page.query_selector(CAPTCHA_WIDGET_SELECTOR) is not None
+
+    if blocked:
+        print("\n[+] Captcha probably found")
+    return blocked
