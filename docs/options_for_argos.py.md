@@ -4,4 +4,6 @@
 - **`--tor`**: Enable tor proxy and tor circuit rotation.
 - **`--proxy`**: Use your own custom proxy configuration for anonymity and a stealthier fingerprint.
 - **`-j, --json`**: Filename to save the JSON output (default: `argos_report.json`).
-- **`-i, --images`**: Directory name to save the images found on the page.
+- **`-i, --images`**: Directory name to save the images found on the page, created inside `output/` (e.g. `-i images` → `output/images/`).
+
+All generated files (JSON report, `robots.txt`, images) are saved in the `output/` folder, which is ignored by Git.

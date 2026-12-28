@@ -6,6 +6,13 @@ from urllib.parse import urljoin
 from tqdm import tqdm
 from urllib.robotparser import RobotFileParser
 
+OUTPUT_DIR = "output" #every file produced by a scan goes here (ignored by git)
+
+def output_path(name):
+    """Returns the path of a file inside OUTPUT_DIR and creates that folder if needed"""
+    os.makedirs(OUTPUT_DIR, exist_ok=True)
+    return os.path.join(OUTPUT_DIR, name)
+
 class ScrapingTools:
     """Useful class containing the proxy stuff and others utilities"""
     def __init__(self, proxy_port="9050"):
@@ -13,6 +20,7 @@ class ScrapingTools:
 
     async def download_images(self, directory_name, img_tags, base_url):
         """Downloads all images found on the page"""
+        directory_name = output_path(directory_name)
         async with httpx.AsyncClient(proxy = self.proxy_url, timeout=10) as client:
             if not os.path.exists(directory_name):
                 os.makedirs(directory_name)
@@ -52,6 +60,7 @@ class ScrapingTools:
 
     async def download_text(self, output, url):
         """Downloading the file"""
+        output = output_path(output)
         async with httpx.AsyncClient(proxy = self.proxy_url, timeout=10) as client:
             try:
                 response = await client.get(url, timeout=10)
@@ -204,7 +213,7 @@ def analyze_security_headers(response_h):
 
 def export_JSON(database, name):
     """Export all the infos in a JSON file wich can be sent to an AI using an API"""
-    filename = f"{name}.json"
+    filename = output_path(f"{name}.json")
     with open(filename, 'w', encoding='utf-8') as f:
         json.dump(database, f, indent=4, ensure_ascii=False) #saving the data
         print(f"\n Data successfully saved in : {filename}")

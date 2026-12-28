@@ -24,6 +24,7 @@ python3 argos.py --url https://example.com --tor --ai_model claude
 
 More specified analyze:
 python3 argos.py --url https://example.com --depth 5 --json test.json --images images
+(results are written to output/test.json and output/images/, never at the root of the project)
  
 ---
 
